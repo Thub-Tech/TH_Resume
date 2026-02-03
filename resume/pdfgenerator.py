@@ -92,27 +92,33 @@ class PDFGenerator:
         return text.strip()
 
     # =========================
-    # Header (LOGOS LEFT / RIGHT) - COMPACT VERSION
+    # Header (LOGOS LEFT / RIGHT) - WITH PROPER ASPECT RATIOS
     # =========================
     def build_header(self):
         # A4 width = 210mm, with 12mm margins on each side = 186mm usable width
         usable_width = 186 * mm
-        
-        # ✅ COMPACT LOGO SIZES
+
+        # ✅ PROPER LOGO SIZES WITH CORRECT ASPECT RATIOS
         if LEFT_LOGO.exists():
-            left = Image(str(LEFT_LOGO), width=42 * mm, height=10 * mm)
+            # Left logo: height 18mm, width calculated to preserve 0.75 aspect ratio
+            logo_height = 24 * mm
+            logo_width = logo_height * 0.75  # Preserves aspect ratio (519x693 pixels = 0.75)
+            left = Image(str(LEFT_LOGO), width=logo_width, height=logo_height)
         else:
             left = ""
-        
+
         if RIGHT_LOGO.exists():
-            right = Image(str(RIGHT_LOGO), width=24 * mm, height=11 * mm)
+            # Right logo: height 18mm, width calculated to preserve 0.55 aspect ratio
+            logo_height = 24 * mm
+            logo_width = logo_height * 0.55  # Preserves aspect ratio (78x142 pixels = 0.55)
+            right = Image(str(RIGHT_LOGO), width=logo_width, height=logo_height)
         else:
             right = ""
 
-        # Calculate column widths to use full usable width
-        left_col_width = usable_width - (24 * mm)
-        right_col_width = 24 * mm
-        
+        # Calculate column widths dynamically
+        right_col_width = 24 * mm * 0.55 if RIGHT_LOGO.exists() else 10 * mm
+        left_col_width = usable_width - right_col_width
+
         header_table = Table(
             [[left, right]],
             colWidths=[left_col_width, right_col_width]
@@ -121,9 +127,9 @@ class PDFGenerator:
         header_table.setStyle(TableStyle([
             ('ALIGN', (0, 0), (0, 0), 'LEFT'),
             ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),  # Changed to TOP alignment
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),  # Increased padding
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
             ('RIGHTPADDING', (0, 0), (-1, -1), 0),
         ]))
@@ -131,14 +137,60 @@ class PDFGenerator:
         return header_table
 
     # =========================
+    # Page Template (Header on Every Page)
+    # =========================
+    def add_page_header(self, canvas, doc):
+        """Draw header on every page"""
+        canvas.saveState()
+
+        # Get page dimensions
+        page_width, page_height = A4
+
+        # Logo dimensions (same as build_header)
+        left_logo_height = 24 * mm
+        left_logo_width = left_logo_height * 0.75
+        right_logo_height = 24 * mm
+        right_logo_width = right_logo_height * 0.55
+
+        # Margins
+        left_margin = 12 * mm
+        right_margin = 12 * mm
+        top_margin = 12 * mm
+
+        # Draw left logo
+        if LEFT_LOGO.exists():
+            canvas.drawImage(
+                str(LEFT_LOGO),
+                left_margin,  # x position
+                page_height - top_margin - left_logo_height,  # y position
+                width=left_logo_width,
+                height=left_logo_height,
+                preserveAspectRatio=True,
+                mask='auto'  # ✅ Enable transparency/alpha channel support
+            )
+
+        # Draw right logo
+        if RIGHT_LOGO.exists():
+            canvas.drawImage(
+                str(RIGHT_LOGO),
+                page_width - right_margin - right_logo_width,  # x position
+                page_height - top_margin - right_logo_height,  # y position
+                width=right_logo_width,
+                height=right_logo_height,
+                preserveAspectRatio=True,
+                mask='auto'  # ✅ Enable transparency/alpha channel support
+            )
+
+        canvas.restoreState()
+
+    # =========================
     # Markdown → PDF
     # =========================
     def markdown_to_elements(self, markdown_text):
         elements = []
 
-        # ✅ ADD HEADER
-        elements.append(self.build_header())
-        elements.append(Spacer(1, 6))
+        # Header now added via page template (onFirstPage/onLaterPages)
+        # No need to add header here anymore - it will appear on every page automatically
 
         lines = markdown_text.split('\n')
         i = 0
@@ -199,11 +251,16 @@ class PDFGenerator:
             pagesize=A4,
             rightMargin=12 * mm,
             leftMargin=12 * mm,
-            topMargin=12 * mm,
+            topMargin=40 * mm,  # ✅ Increased to make space for header (was 12mm)
             bottomMargin=12 * mm
         )
 
-        doc.build(self.markdown_to_elements(markdown_text))
+        # ✅ Build with page template that adds header to every page
+        doc.build(
+            self.markdown_to_elements(markdown_text),
+            onFirstPage=self.add_page_header,
+            onLaterPages=self.add_page_header
+        )
         return str(output_path)
 
 
