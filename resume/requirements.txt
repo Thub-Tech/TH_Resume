@@ -1,0 +1,20 @@
+# Resume to Dossier Converter - Python Dependencies 
+
+# CORE FRAMEWORK
+streamlit==1.29.0
+
+# API CLIENTS (NEW Gemini Library)
+openai>=1.12.0
+
+# FILE PROCESSING
+PyPDF2==3.0.1
+pdfplumber==0.10.3
+python-docx==1.1.0
+
+# PDF GENERATION
+reportlab==4.0.7
+
+# UTILITIES
+markdown==3.5.1
+python-dotenv==1.0.0
+jsonschema==4.20.0

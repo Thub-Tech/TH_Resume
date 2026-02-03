@@ -1,0 +1,765 @@
+import json
+from google import genai
+from google.genai import types
+from pathlib import Path
+import PyPDF2
+import docx
+from google import genai
+from google.genai import types
+
+from config import (
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
+    MAX_TOKENS,
+    TEMPERATURE,
+    MAX_RETRIES,
+    RETRY_DELAY,
+    MIN_GAP_MONTHS,
+    QUESTIONS_TEMPERATURE,
+    QUESTIONS_MAX_TOKENS,
+    NUM_INTERVIEW_QUESTIONS,
+    QUESTIONS_GENERAL,
+    QUESTIONS_PAST_ROLES,
+    QUESTIONS_CURRENT_ROLE,
+    QUESTIONS_ENABLED,
+    QUESTIONS_USE_FALLBACK
+)
+from prompts import EXTRACTION_SYSTEM_PROMPT
+from company_research import CompanyResearcher
+
+
+# =====================================================
+# CONFIG
+# =====================================================
+
+DEBUG = False
+
+
+# =====================================================
+# DATE CONSTANTS
+# =====================================================
+
+MONTHS = {
+    "JAN": 1, "JANUARY": 1,
+    "FEB": 2, "FEBRUARY": 2,
+    "MAR": 3, "MARCH": 3,
+    "APR": 4, "APRIL": 4,
+    "MAY": 5,
+    "JUN": 6, "JUNE": 6,
+    "JUL": 7, "JULY": 7,
+    "AUG": 8, "AUGUST": 8,
+    "SEP": 9, "SEPT": 9, "SEPTEMBER": 9,
+    "OCT": 10, "OCTOBER": 10,
+    "NOV": 11, "NOVEMBER": 11,
+    "DEC": 12, "DECEMBER": 12
+}
+
+def parse_date(token):
+    """
+    Parse date string to datetime object - handles various formats
+    
+    Handles:
+    - "JAN 25", "Jan 25", "jan 25"
+    - "JAN25", "Jan25"
+    - "PRESENT", "CURRENT", "NOW"
+    - 2-digit and 4-digit years
+    """
+    token = token.strip().upper()
+    
+    if token in ["PRESENT", "CURRENT", "NOW"]:
+        return datetime.today()
+    
+    # Remove all spaces to normalize (handles "JAN 25" and "JAN25")
+    token_no_space = token.replace(" ", "")
+    
+    # Try to extract month and year using regex
+    # Pattern: 3+ letters (month) followed by 2 or 4 digits (year)
+    match = re.match(r"([A-Z]{3,})\s*(\d{2,4})", token)
+    if not match:
+        raise ValueError(f"Invalid date format: {token}")
+    
+    month_str = match.group(1)
+    year_str = match.group(2)
+    
+    # Find month
+    if month_str not in MONTHS:
+        raise ValueError(f"Invalid month: {month_str}")
+    
+    month = MONTHS[month_str]
+    
+    # Handle 2-digit years (assume 20XX)
+    if len(year_str) == 2:
+        year = int("20" + year_str)
+    else:
+        year = int(year_str)
+    
+    return datetime(year, month, 1)
+
+
+def calculate_experience_months(roles):
+    """
+    Calculate total work experience in months
+    BULLETPROOF: Handles missing/invalid data, fancy quotes, wrong dashes, apostrophes
+    """
+    total_months = 0
+
+    for role in roles:
+        # Handle non-dict roles
+        if not isinstance(role, dict):
+            continue
+        
+        duration = role.get("duration", "")
+        
+        # Skip if no duration or not a string
+        if not duration or not isinstance(duration, str):
+            continue
+        
+        # CLEAN the duration string - remove ALL quotes/apostrophes and normalize dashes
+        duration_clean = duration.replace("'", "").replace("'", "").replace("'", "").replace("'", "")
+        duration_clean = duration_clean.replace("–", "-").replace("—", "-")
+        duration_clean = duration_clean.strip()
+        
+        match = re.match(r"([A-Z]{3,}\s*\d{2,4})\s*[-–—]\s*(.+)", duration_clean.upper())
+        if not match:
+            continue
+
+        try:
+            start = parse_date(match.group(1))
+            end = parse_date(match.group(2))
+            months = (end.year - start.year) * 12 + (end.month - start.month)
+            total_months += months
+        except Exception as e:
+            print(f"Warning: Could not calculate experience for duration '{duration}': {e}")
+            continue
+
+    return total_months
+
+
+def format_experience(months):
+    """Format months as 'X years Y months'"""
+    years = months // 12
+    rem_months = months % 12
+    return f"{years} years {rem_months} months"
+
+
+# ============================================
+# FIXED GAP DETECTION FUNCTIONS
+# ============================================
+
+def extract_job_periods(roles):
+    """
+    Extract start and end dates from all roles
+    BULLETPROOF: Handles missing fields, wrong formats, fancy quotes, apostrophes, etc.
+    
+    Returns:
+        List of (start_date, end_date, company_name) tuples
+    """
+    periods = []
+    
+    print("\n" + "="*60)
+    print("EXTRACTING JOB PERIODS")
+    print("="*60)
+    
+    for role in roles:
+        # Handle both dict and non-dict roles
+        if not isinstance(role, dict):
+            print(f"⚠️  Warning: Role is not a dict: {type(role)}")
+            continue
+        
+        duration = role.get("duration", "")
+        company = role.get("organization_name", "Unknown Company")
+        
+        # Skip if no duration
+        if not duration or not isinstance(duration, str):
+            print(f"⚠️  Warning: Missing or invalid duration for {company}")
+            continue
+        
+        print(f"\n📋 Processing: {company}")
+        print(f"   Original duration: '{duration}'")
+        
+        # CLEAN the duration string - remove ALL quotes/apostrophes and normalize dashes
+        duration_clean = duration.replace("'", "").replace("'", "").replace("'", "").replace("'", "")
+        duration_clean = duration_clean.replace("–", "-").replace("—", "-")
+        duration_clean = duration_clean.strip()
+        
+        print(f"   Cleaned duration: '{duration_clean}'")
+        
+        # Match date pattern: "MMM YY - MMM YY" or "MMM YY - PRESENT"
+        # Handles: "Jun 18 - May 24", "Sep 24 - Present", "Jun' 18 - May '24", etc.
+        # Made regex more flexible: [A-Z]{3,} allows longer month names, \d{2,4} allows 2 or 4 digit years
+        match = re.match(r"([A-Z]{3,}\s*\d{2,4})\s*[-–—]\s*(.+)", duration_clean.upper())
+        
+        if not match:
+            print(f"   ❌ Could not parse duration format")
+            continue
+        
+        try:
+            start_str = match.group(1)
+            end_str = match.group(2)
+            print(f"   Start: '{start_str}', End: '{end_str}'")
+            
+            start = parse_date(start_str)
+            end = parse_date(end_str)
+            
+            periods.append((start, end, company))
+            print(f"   ✅ Parsed: {start.strftime('%b %Y')} to {end.strftime('%b %Y')}")
+            
+        except Exception as e:
+            print(f"   ❌ Error parsing dates: {e}")
+            continue
+    
+    print("\n" + "="*60)
+    print(f"TOTAL PERIODS EXTRACTED: {len(periods)}")
+    print("="*60 + "\n")
+    
+    return periods
+
+
+def calculate_career_gaps(roles, min_gap_months=None):
+    """
+    Calculate gaps between jobs (6+ months by default)
+    
+    Args:
+        roles: List of all roles (current + past)
+        min_gap_months: Minimum gap duration to report (default: from config)
+    
+    Returns:
+        dict with identified_gaps and reasons
+    """
+    # Use config value if not specified
+    if min_gap_months is None:
+        from config import MIN_GAP_MONTHS
+        min_gap_months = MIN_GAP_MONTHS
+    
+    # Extract all job periods
+    periods = extract_job_periods(roles)
+    
+    print("\n" + "="*60)
+    print("CALCULATING CAREER GAPS")
+    print("="*60)
+    print(f"Total job periods found: {len(periods)}")
+    
+    for i, (start, end, company) in enumerate(periods):
+        print(f"{i+1}. {company}: {start.strftime('%b %Y')} to {end.strftime('%b %Y')}")
+    
+    if len(periods) < 2:
+        print("\n❌ Not enough job periods to detect gaps (need at least 2)")
+        print("="*60 + "\n")
+        return {
+            "identified_gaps": "No gaps identified (single job or insufficient data)",
+            "reasons": "Not applicable"
+        }
+    
+    # Sort by start date (oldest first)
+    periods.sort(key=lambda x: x[0])
+    
+    print("\n📅 Sorted chronologically (oldest first):")
+    for i, (start, end, company) in enumerate(periods):
+        print(f"{i+1}. {company}: {start.strftime('%b %Y')} to {end.strftime('%b %Y')}")
+    
+    # Find gaps
+    gaps = []
+    print(f"\n🔍 Checking for gaps >= {min_gap_months} months:")
+    print("-"*60)
+    
+    for i in range(len(periods) - 1):
+        current_end = periods[i][1]
+        next_start = periods[i + 1][0]
+        
+        # Calculate gap in months
+        gap_months = (next_start.year - current_end.year) * 12 + (next_start.month - current_end.month)
+        
+        print(f"\nBetween {periods[i][2]} and {periods[i+1][2]}:")
+        print(f"  End of {periods[i][2]}: {current_end.strftime('%b %Y')}")
+        print(f"  Start of {periods[i+1][2]}: {next_start.strftime('%b %Y')}")
+        print(f"  Gap: {gap_months} months")
+        
+        # Only report if gap >= min_gap_months
+        if gap_months >= min_gap_months:
+            gap_years = gap_months / 12
+            
+            # Format dates as "MMM YYYY"
+            gap_start_str = current_end.strftime("%b %Y")
+            gap_end_str = next_start.strftime("%b %Y")
+            
+            # Format duration
+            if gap_months >= 12:
+                duration_str = f"{gap_months} months / {gap_years:.1f} years"
+            else:
+                duration_str = f"{gap_months} months"
+            
+            gap_description = f"{gap_start_str} to {gap_end_str} ({duration_str})"
+            gaps.append(gap_description)
+            print(f"  ⚠️  SIGNIFICANT GAP DETECTED: {gap_description}")
+        else:
+            print(f"  ✅ Gap is below threshold ({min_gap_months} months)")
+    
+    # Format output
+    print("\n" + "="*60)
+    print(f"TOTAL GAPS FOUND: {len(gaps)}")
+    print("="*60 + "\n")
+    
+    if gaps:
+        gaps_text = "; ".join([f"Gap {i+1}: {gap}" for i, gap in enumerate(gaps)])
+        return {
+            "identified_gaps": gaps_text,
+            "reasons": "Not explicitly mentioned in resume"
+        }
+    else:
+        return {
+            "identified_gaps": f"No significant gaps (>= {min_gap_months} months) identified",
+            "reasons": "Career progression appears continuous"
+        }
+
+
+
+# ============================================
+# INTERVIEW QUESTIONS GENERATION
+# ============================================
+
+def generate_interview_questions(data):
+    """
+    Generate 5 interview questions based on extracted data
+    
+    Distribution:
+    - 2 questions: General (education, overall experience, career journey)
+    - 1 question: Past organizations/roles
+    - 2 questions: Current role specific
+    
+    Args:
+        data: Extracted resume data
+        
+    Returns:
+        list: 5 interview questions
+    """
+    from google import genai
+    from google.genai import types
+    from config import (
+        GEMINI_API_KEY, GEMINI_MODEL, 
+        QUESTIONS_TEMPERATURE, QUESTIONS_MAX_TOKENS,
+        NUM_INTERVIEW_QUESTIONS, QUESTIONS_GENERAL,
+        QUESTIONS_PAST_ROLES, QUESTIONS_CURRENT_ROLE,
+        QUESTIONS_ENABLED, QUESTIONS_USE_FALLBACK
+    )
+    
+    # Check if questions are enabled
+    if not QUESTIONS_ENABLED:
+        print("⚠️  Interview questions generation is disabled in config")
+        return []
+    
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        
+        current_company = data.get('current_role', {}).get('organization_name', 'current company')
+        current_title = data.get('current_role', {}).get('current_title', 'current role')
+        
+        # Get past organizations
+        past_orgs = [r.get('organization_name', '') for r in data.get('past_roles', [])][:3]
+        past_orgs_str = ', '.join(past_orgs) if past_orgs else 'previous organizations'
+        
+        # Format the prompt from prompts.py with actual values
+        prompt = QUESTIONS_GENERATION_PROMPT.format(
+            num_questions=NUM_INTERVIEW_QUESTIONS,
+            name=data.get('name', 'Candidate'),
+            current_title=current_title,
+            current_company=current_company,
+            past_orgs=past_orgs_str,
+            education=data.get('education', {}).get('summary', 'Not provided'),
+            num_general=QUESTIONS_GENERAL,
+            question_past_number=QUESTIONS_GENERAL + 1,
+            question_current_start=QUESTIONS_GENERAL + QUESTIONS_PAST_ROLES + 1
+        )
+        
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=QUESTIONS_TEMPERATURE,
+                max_output_tokens=QUESTIONS_MAX_TOKENS,
+                response_mime_type="application/json"
+            )
+        )
+        
+        result = json.loads(response.text)
+        questions = result.get("questions", [])
+        
+        if len(questions) >= NUM_INTERVIEW_QUESTIONS:
+            return questions[:NUM_INTERVIEW_QUESTIONS]
+        
+        # Fallback if not enough questions generated
+        print(f"⚠️  Warning: Only got {len(questions)} questions, using fallback")
+        
+    except Exception as e:
+        print(f"⚠️  Warning: Question generation failed: {e}")
+        if not QUESTIONS_USE_FALLBACK:
+            return []
+    
+    # Fallback questions
+    current_company = data.get('current_role', {}).get('organization_name', 'your current company')
+    current_title = data.get('current_role', {}).get('current_title', 'your current role')
+    past_org = data.get('past_roles', [{}])[0].get('organization_name', 'your previous organization') if data.get('past_roles') else 'your previous organization'
+    
+    return [
+        "Walk me through your career journey and the key decisions that shaped your path to where you are today.",
+        "What are your core strengths and how have you leveraged them to drive impact in your roles?",
+        f"Tell me about a significant challenge you faced at {past_org} and how you approached solving it.",
+        f"What motivated you to join {current_company} and what has been your biggest achievement in your role as {current_title}?",
+        f"Looking at your current responsibilities at {current_company}, what are the key strategic initiatives you're driving?"
+    ]
+
+
+# ============================================
+# MAIN EXTRACTOR CLASS
+# ============================================
+
+class ResumeExtractor:
+    
+    def __init__(self):
+        if not GEMINI_API_KEY:
+            raise ValueError("GEMINI_API_KEY not set")
+        self.client = genai.Client(api_key=GEMINI_API_KEY)
+        self.company_researcher = CompanyResearcher()
+        self.model = GEMINI_MODEL
+    
+    def extract_text_from_pdf(self, file_path):
+        try:
+            text = ""
+            with open(file_path, 'rb') as file:
+                pdf_reader = PyPDF2.PdfReader(file)
+                for page in pdf_reader.pages:
+                    text += page.extract_text()
+            return text.strip()
+        except Exception as e:
+            raise Exception(f"PDF extraction error: {str(e)}")
+    
+    def extract_text_from_docx(self, file_path):
+        try:
+            doc = docx.Document(file_path)
+            text = ""
+            for paragraph in doc.paragraphs:
+                text += paragraph.text + "\n"
+            for table in doc.tables:
+                for row in table.rows:
+                    for cell in row.cells:
+                        text += cell.text + " "
+                    text += "\n"
+            return text.strip()
+        except Exception as e:
+            raise Exception(f"DOCX extraction error: {str(e)}")
+    
+    def extract_text(self, file_path):
+        ext = Path(file_path).suffix.lower()
+        if ext == '.pdf':
+            return self.extract_text_from_pdf(file_path)
+        elif ext in ['.docx', '.doc']:
+            return self.extract_text_from_docx(file_path)
+        else:
+            raise ValueError(f"Unsupported format: {ext}")
+    
+    def call_gemini_api(self, resume_text, retry_count=0):
+        try:
+            prompt = f"""Extract this resume into JSON format. Return ONLY valid JSON.
+
+Resume:
+{resume_text}
+
+Return complete JSON with: name, education (summary, institutions), total_experience, current_role (all fields), past_roles (array), gaps.
+Use "Not mentioned" for missing data. Use periods not special chars.
+IMPORTANT: For duration fields, use format "MMM YY - MMM YY" (e.g., "Jun 18 - May 24", "Sep 24 - Present")."""
+            
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=TEMPERATURE,
+                    max_output_tokens=MAX_TOKENS,
+                    response_mime_type="application/json",
+                    system_instruction=EXTRACTION_SYSTEM_PROMPT
+                )
+            )
+            
+            text = response.text.strip()
+            
+            if text.startswith('```'):
+                lines = text.split('\n')
+                if lines[0].startswith('```'):
+                    lines = lines[1:]
+                if lines and lines[-1] == '```':
+                    lines = lines[:-1]
+                text = '\n'.join(lines).strip()
+            
+            data = json.loads(text)
+            return data
+            
+        except json.JSONDecodeError as e:
+            print(f"JSON error: {str(e)}")
+            print(f"Response: {text[:300]}..." if len(text) > 300 else f"Response: {text}")
+            
+            if retry_count < MAX_RETRIES:
+                wait = RETRY_DELAY * (retry_count + 1)
+                print(f"Retry {retry_count + 1}/{MAX_RETRIES} in {wait}s...")
+                time.sleep(wait)
+                return self.call_gemini_api(resume_text, retry_count + 1)
+            raise Exception(f"JSON parse failed after {MAX_RETRIES} attempts")
+            
+        except Exception as e:
+            print(f"API error: {str(e)}")
+            if retry_count < MAX_RETRIES:
+                wait = RETRY_DELAY * (retry_count + 1)
+                print(f"Retry {retry_count + 1}/{MAX_RETRIES} in {wait}s...")
+                time.sleep(wait)
+                return self.call_gemini_api(resume_text, retry_count + 1)
+            raise Exception(f"API failed after {MAX_RETRIES} attempts: {str(e)}")
+    
+    def validate_extracted_data(self, data):
+        required = ['name', 'education', 'total_experience', 'current_role', 'past_roles', 'gaps']
+        for field in required:
+            if field not in data:
+                raise ValueError(f"Missing field: {field}")
+        
+        if 'summary' not in data['education'] or 'institutions' not in data['education']:
+            raise ValueError("Invalid education structure")
+        
+        current_fields = ['organization_name', 'current_title', 'duration', 'key_responsibilities',
+                         'significant_achievements', 'reporting_structure', 'career_progression',
+                         'company_industry_type', 'organization_size', 'major_regulatory_issues']
+        for field in current_fields:
+            if field not in data['current_role']:
+                raise ValueError(f"Missing current_role field: {field}")
+        
+        if not isinstance(data['past_roles'], list):
+            raise ValueError("past_roles must be array")
+        
+        if 'identified_gaps' not in data['gaps'] or 'reasons' not in data['gaps']:
+            raise ValueError("Invalid gaps structure")
+        
+        return True
+    
+
+        """
+        Enrich extracted data with company research
+
+        Args:
+            data: Extracted resume data
+
+        Returns:
+            data: Enriched data with company information
+        """
+        # Collect all unique company names
+        company_names = []
+
+        # Current role company
+        if isinstance(data.get("current_role"), dict):
+            company_name = data["current_role"].get("organization_name", "")
+            if company_name and company_name not in ["Not mentioned in resume", "N/A", "Unknown"]:
+                company_names.append(company_name)
+
+        # Past roles companies
+        for role in data.get("past_roles", []):
+            if isinstance(role, dict):
+                company_name = role.get("organization_name", "")
+                if company_name and company_name not in ["Not mentioned in resume", "N/A", "Unknown"]:
+                    if company_name not in company_names:  # Avoid duplicates
+                        company_names.append(company_name)
+
+        if not company_names:
+            print("ℹ️  No companies to research")
+            return data
+
+        # Research all companies in parallel (faster)
+        print(f"\n🔍 Researching {len(company_names)} companies...")
+        company_info_list = self.company_researcher.research_companies_parallel(company_names)
+
+        # Create a mapping of company name to info
+        company_info_map = dict(zip(company_names, company_info_list))
+
+        # Enrich current role
+        if isinstance(data.get("current_role"), dict):
+            company_name = data["current_role"].get("organization_name", "")
+            if company_name in company_info_map:
+                info = company_info_map[company_name]
+                data["current_role"]["company_industry_type"] = info["company_industry_type"]
+                data["current_role"]["organization_size"] = info["organization_size"]
+                data["current_role"]["market_cap"] = info["market_cap"]
+                data["current_role"]["company_description"] = info["company_description"]
+                print(f"  ✅ Enriched: {company_name}")
+
+        # Enrich past roles    def enrich_company_data(self, data):
+        for role in data.get("past_roles", []):
+            if isinstance(role, dict):
+                company_name = role.get("organization_name", "")
+                if company_name in company_info_map:
+                    info = company_info_map[company_name]
+                    role["company_industry_type"] = info["company_industry_type"]
+                    role["organization_size"] = info["organization_size"]
+                    role["market_cap"] = info["market_cap"]
+                    role["company_description"] = info["company_description"]
+                    print(f"  ✅ Enriched: {company_name}")
+
+        print("✅ Company research completed\n")
+        return data
+
+    def extract_resume_data(self, file_path):
+        try:
+        print(f"Extracting text from: {file_path}")
+        text = self.extract_text(file_path)
+
+        if not text or len(text.strip()) < 100:
+            raise ValueError("Text too short or empty")
+
+        print(f"Extracted {len(text)} characters")
+        print("Calling Gemini API...")
+
+        data = self.call_gemini_api(text)
+
+        print(f"\n{'=' * 60}")
+        print("DATA RECEIVED FROM API")
+        print("=" * 60)
+        print(f"Keys: {list(data.keys())}")
+
+        roles = []
+        current_role = data.get("current_role")
+
+        print(f"current_role type: {type(current_role)}")
+
+        if current_role is None:
+            print("⚠️  Warning: No current_role found in data")
+
+        elif isinstance(current_role, list):
+            print(f"⚠️  Warning: current_role is a list with {len(current_role)} items")
+            if current_role and isinstance(current_role[0], dict):
+                roles.append(current_role[0])
+                data["current_role"] = current_role[0]  # Fix structure
+            else:
+                print("⚠️  Warning: current_role list is empty or invalid")
+
+        elif isinstance(current_role, dict):
+            roles.append(current_role)
+            print(f"✅ Current role: {current_role.get('organization_name', 'Unknown')}")
+
+        else:
+            print(f"⚠️  Warning: current_role has unexpected type: {type(current_role)}")
+
+        past_roles = data.get("past_roles", [])
+
+        print(
+            f"past_roles type: {type(past_roles)}, "
+            f"length: {len(past_roles) if isinstance(past_roles, list) else 'N/A'}"
+        )
+
+        if isinstance(past_roles, list):
+            valid_past_roles = [r for r in past_roles if isinstance(r, dict)]
+            if len(valid_past_roles) != len(past_roles):
+                print(
+                    f"⚠️  Filtered out "
+                    f"{len(past_roles) - len(valid_past_roles)} invalid past roles"
+                )
+
+            roles.extend(valid_past_roles)
+            print(f"✅ Added {len(valid_past_roles)} past roles")
+
+        else:
+            print(f"⚠️  Warning: past_roles is not a list: {type(past_roles)}")
+
+        print(f"\n📊 TOTAL ROLES TO PROCESS: {len(roles)}")
+        print("=" * 60 + "\n")
+
+        try:
+            months = calculate_experience_months(roles)
+            data["total_experience"] = format_experience(months)
+            print(f"✅ Total experience calculated: {data['total_experience']}")
+        except Exception as e:
+            print(f"⚠️  Warning: Could not calculate total experience: {e}")
+            data["total_experience"] = "Unable to calculate"
+
+        try:
+            print("\n" + "=" * 60)
+            print("STARTING GAP DETECTION")
+            print("=" * 60)
+
+            gaps_data = calculate_career_gaps(roles, min_gap_months=6)
+            data["gaps"] = gaps_data
+
+            print("\n✅ GAPS RESULT:")
+            print(f"   Identified: {gaps_data['identified_gaps']}")
+            print(f"   Reasons: {gaps_data['reasons']}")
+
+        except Exception as e:
+            print(f"\n⚠️  ERROR in gap calculation: {e}")
+            import traceback
+            traceback.print_exc()
+
+            data["gaps"] = {
+                "identified_gaps": "Unable to calculate gaps",
+                "reasons": "Error in processing"
+            }
+
+        try:
+            print("\n" + "=" * 60)
+            print("GENERATING INTERVIEW QUESTIONS")
+            print("=" * 60)
+
+            questions = generate_interview_questions(data)
+            data["interview_questions"] = questions
+
+            print(f"\n✅ Generated {len(questions)} interview questions:")
+            for i, q in enumerate(questions, 1):
+                print(f"   Q{i}. {q}")
+
+        except Exception as e:
+            print(f"\n⚠️  ERROR in question generation: {e}")
+            import traceback
+            traceback.print_exc()
+
+            data["interview_questions"] = [
+                "Tell me about your career journey.",
+                "What are your key strengths?",
+                "Describe a challenge from your past experience.",
+                "Why did you join your current company?",
+                "What are your main achievements in your current role?"
+            ]
+
+        print("\nValidating extracted data...")
+        self.validate_extracted_data(data)
+
+        data = self.enrich_company_data(data)
+
+        print("\n" + "=" * 60)
+        print("✅ EXTRACTION COMPLETE!")
+        print("=" * 60 + "\n")
+
+        return data
+
+    except Exception as e:
+        print(f"\n❌ ERROR in extract_resume_data: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        raise Exception(f"Extraction failed: {str(e)}")
+
+
+
+def extract_from_file(file_path):
+    return ResumeExtractor().extract_resume_data(file_path)
+
+
+def extract_from_uploaded_file(uploaded_file, temp_dir):
+    temp_path = Path(temp_dir) / uploaded_file.name
+    with open(temp_path, 'wb') as f:
+        f.write(uploaded_file.getbuffer())
+    try:
+        return ResumeExtractor().extract_resume_data(str(temp_path))
+    finally:
+        if temp_path.exists():
+            temp_path.unlink()
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) > 1 and Path(sys.argv[1]).exists():
+        result = extract_from_file(sys.argv[1])
+        print("\n" + "="*60)
+        print("FINAL JSON OUTPUT")
+        print("="*60)
+        print(json.dumps(result, indent=2))
+    else:
+        print("Usage: python extractor_fixed.py <resume_file>")
