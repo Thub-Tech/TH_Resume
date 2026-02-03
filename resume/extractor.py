@@ -187,23 +187,54 @@ class ResumeExtractor:
             prompt = f"""Extract this resume into JSON format following the structure in the system prompt.
 
 ⚠️ CRITICAL INSTRUCTIONS:
+
 1. The candidate's NAME is MANDATORY - look at the VERY TOP of the resume (first 1-3 lines in large/bold text). ALWAYS extract it.
-2. For RESPONSIBILITIES: Extract EVERY SINGLE responsibility point for each job role. Do NOT limit to 3-10 points. Include ALL points even if there are 15+ responsibilities per role.
-3. Extract PROJECTS section if present in the resume (look for "Projects", "Key Projects", etc.)
-4. Extract ACHIEVEMENTS/CERTIFICATIONS section if present (look for "Achievements", "Awards", "Certifications", etc.)
+
+2. For SUMMARY section - HYBRID APPROACH (ALWAYS 5-6 POINTS TOTAL):
+   
+   **Step 1:** Check if resume has a summary section (look for "Summary", "Professional Summary", "Profile", "About", etc.)
+   
+   **Step 2:** Count existing summary points in that section
+   
+   **Step 3:** Apply the appropriate strategy:
+   
+   ✅ **If resume has 5-6+ existing summary points:**
+   - Simply extract those points (use as is)
+   - Total: 5-6 points
+   
+   ✅ **If resume has 2-4 existing summary points:**
+   - Extract those existing points FIRST
+   - Then GENERATE additional points to reach 5-6 total
+   - Example: Resume has 3 points → Extract 3 + Generate 2-3 more = 5-6 total
+   - Generated points should complement (not repeat) extracted points
+   
+   ✅ **If resume has 0-1 summary points (or no summary section):**
+   - Generate all 5-6 professional summary points based on:
+     * Years of experience + domain
+     * Core technical skills
+     * Type of work/projects
+     * Notable achievements
+     * Career focus
+   
+   **IMPORTANT:** Generated points should be based on the experience section, skills, and achievements from the resume.
+
+3. For RESPONSIBILITIES: Extract EVERY SINGLE responsibility point for each job role. Do NOT limit to 3-10 points. Include ALL points even if there are 15+ responsibilities per role.
+
+4. Extract PROJECTS section if present (look for "Projects", "Key Projects", etc.)
+
+5. Extract ACHIEVEMENTS/CERTIFICATIONS section if present (look for "Achievements", "Awards", "Certifications", etc.)
 
 Resume:
 {resume_text}
 
-Return complete JSON with all required fields: name, total_experience, education, summary, technical_skills, experience, projects, achievements.
+Return complete JSON with all required fields: name, total_experience, education, summary (5-6 points total), technical_skills, experience, projects, achievements.
 
 CRITICAL REMINDERS:
-- The "name" field must NEVER be empty - extract the person's name from the top of the resume
-- For "responsibilities" array in each experience entry: Include EVERY responsibility point, not just a summary
-- For "projects" array: Extract all project descriptions if a Projects section exists
-- For "achievements" array: Extract all achievements/certifications if such a section exists
-- Use "Not mentioned" for missing data (except name which is mandatory)
-- Use empty array [] if projects or achievements sections don't exist
+- The "name" field must NEVER be empty
+- The "summary" field must have 5-6 points total (extract existing + generate missing)
+- For "responsibilities" array: Include EVERY responsibility point
+- For "projects" and "achievements": Extract if present, otherwise use empty array []
+- Use "Not mentioned" for missing data (except name and summary which are mandatory)
 - Return ONLY valid JSON, no markdown backticks"""
             
             response = self.client.chat.completions.create(
@@ -287,6 +318,17 @@ CRITICAL REMINDERS:
         
         print(f"✅ Name validation passed: '{name}'")
         
+        # Check summary count
+        summary_count = len(data.get('summary', []))
+        if summary_count < 3:
+            print(f"⚠️  Warning: Only {summary_count} summary points (expected 5-6)")
+        elif summary_count > 7:
+            print(f"⚠️  Warning: {summary_count} summary points (expected 5-6, will use first 6)")
+            # Trim to 6 if more than 7
+            data['summary'] = data['summary'][:6]
+        else:
+            print(f"✅ Summary has {summary_count} points (HYBRID: extracted + generated)")
+        
         # Check education (less strict - just warn)
         education = data.get('education', '')
         if not education or 'not mentioned' in education.lower():
@@ -331,7 +373,7 @@ CRITICAL REMINDERS:
             
             print(f"✅ Document validated as a resume")
 
-            print("\nCalling OpenAI API to extract ALL content...")
+            print("\nCalling OpenAI API with HYBRID summary logic (extract + generate)...")
             data = self.call_openai_api(text)
 
             print("\nValidating extracted data...")
@@ -380,4 +422,4 @@ if __name__ == "__main__":
         print("="*60)
         print(json.dumps(result, indent=2))
     else:
-        print("Usage: python extractor_final_with_achievements.py <resume_file>")
+        print("Usage: python extractor_hybrid_summary.py <resume_file>")

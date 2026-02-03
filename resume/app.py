@@ -45,11 +45,15 @@ st.markdown("""
         margin-bottom: 2rem;
     }
     
-    .jio-logo {
-        font-size: 3rem;
+    /* ✅ GET AHEAD STAY AHEAD Styling */
+    .brand-tagline {
+        font-size: 3.5rem;
         font-weight: 900;
-        color: orange;
-        margin-bottom: 1rem;
+        color: #E1A240;
+        letter-spacing: 2px;
+        margin-bottom: 1.5rem;
+        text-transform: uppercase;
+        line-height: 1.2;
     }
     
     .main-header {
@@ -278,21 +282,14 @@ def process_resume(uploaded_file):
         
         return False, error_msg
 
-def get_image_base64(image_path):
-    with open(image_path, "rb") as img_file:
-        return base64.b64encode(img_file.read()).decode()
-
 
 def main():
     """Main application function"""
     
-    
-    # Header
-    logo_base64 = get_image_base64("jio_logo.png")
-
-    st.markdown(f"""
+    # ✅ Header with "GET AHEAD. STAY AHEAD" instead of logo
+    st.markdown("""
     <div class="header-container">
-        <img src="data:image/png;base64,{logo_base64}"  style="width:100%; height:auto; margin-bottom:1rem;" />
+        <div class="brand-tagline">GET AHEAD. STAY AHEAD.</div>
         <div class="main-header">Resume to Dossier Converter</div>
         <div class="sub-header">
             Transform any resume into a professional candidate dossier with AI-powered extraction.
