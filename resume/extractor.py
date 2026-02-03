@@ -189,16 +189,21 @@ class ResumeExtractor:
 ⚠️ CRITICAL INSTRUCTIONS:
 1. The candidate's NAME is MANDATORY - look at the VERY TOP of the resume (first 1-3 lines in large/bold text). ALWAYS extract it.
 2. For RESPONSIBILITIES: Extract EVERY SINGLE responsibility point for each job role. Do NOT limit to 3-10 points. Include ALL points even if there are 15+ responsibilities per role.
+3. Extract PROJECTS section if present in the resume (look for "Projects", "Key Projects", etc.)
+4. Extract ACHIEVEMENTS/CERTIFICATIONS section if present (look for "Achievements", "Awards", "Certifications", etc.)
 
 Resume:
 {resume_text}
 
-Return complete JSON with all required fields: name, total_experience, education, summary, technical_skills, experience, projects.
+Return complete JSON with all required fields: name, total_experience, education, summary, technical_skills, experience, projects, achievements.
 
 CRITICAL REMINDERS:
 - The "name" field must NEVER be empty - extract the person's name from the top of the resume
 - For "responsibilities" array in each experience entry: Include EVERY responsibility point, not just a summary
+- For "projects" array: Extract all project descriptions if a Projects section exists
+- For "achievements" array: Extract all achievements/certifications if such a section exists
 - Use "Not mentioned" for missing data (except name which is mandatory)
+- Use empty array [] if projects or achievements sections don't exist
 - Return ONLY valid JSON, no markdown backticks"""
             
             response = self.client.chat.completions.create(
@@ -224,6 +229,13 @@ CRITICAL REMINDERS:
                 text = '\n'.join(lines).strip()
             
             data = json.loads(text)
+            
+            # Ensure projects and achievements fields exist
+            if 'projects' not in data:
+                data['projects'] = []
+            if 'achievements' not in data:
+                data['achievements'] = []
+            
             return data
             
         except json.JSONDecodeError as e:
@@ -287,6 +299,20 @@ CRITICAL REMINDERS:
             resp_count = len(role.get('responsibilities', []))
             company = role.get('company', 'Unknown')
             print(f"📊 {company}: {resp_count} responsibilities extracted")
+        
+        # Debug: Show projects and achievements counts
+        projects_count = len(data.get('projects', []))
+        achievements_count = len(data.get('achievements', []))
+        
+        if projects_count > 0:
+            print(f"✅ Projects found: {projects_count} items")
+        else:
+            print(f"ℹ️  No projects section found")
+        
+        if achievements_count > 0:
+            print(f"✅ Achievements found: {achievements_count} items")
+        else:
+            print(f"ℹ️  No achievements section found")
         
         print("✅ Data validation passed")
         return True
@@ -354,4 +380,4 @@ if __name__ == "__main__":
         print("="*60)
         print(json.dumps(result, indent=2))
     else:
-        print("Usage: python extractor_all_responsibilities.py <resume_file>")
+        print("Usage: python extractor_final_with_achievements.py <resume_file>")

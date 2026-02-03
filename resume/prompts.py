@@ -48,6 +48,10 @@ JSON Structure (complete all fields):
   "projects": [
     "Project description 1",
     "Project description 2"
+  ],
+  "achievements": [
+    "Achievement 1",
+    "Achievement 2"
   ]
 }
 
@@ -89,6 +93,14 @@ EXTRACTION RULES:
      * Each responsibility should be a complete, clear sentence
    
 7. **Projects**: Extract from "Projects" section if present (optional, can be empty array)
+   - Look for sections labeled: "Projects", "Key Projects", "Notable Projects"
+   - Extract project descriptions, titles, and key details
+   - Each project should be a clear, descriptive statement
+
+8. **Achievements**: Extract from "Achievements" or "Certifications" section if present (optional, can be empty array)
+   - Look for sections labeled: "Achievements", "Awards", "Certifications", "Recognition"
+   - Extract all achievements, awards, certifications mentioned
+   - Each achievement should be a complete statement
 
 CRITICAL FORMATTING RULES:
 - The "name" field is MANDATORY - extract it from the very top of the resume
@@ -135,14 +147,21 @@ EXAMPLE OUTPUT:
     }
   ],
   "projects": [
-    "Led critical workflow launch that secured investment and met business objectives.",
-    "Processed 10,000 cases in 5 days with 95% completion as Subject Matter Expert."
+    "Led and managed multiple digital projects and campaigns demonstrating strong leadership and stakeholder coordination.",
+    "Served as Subject Matter Expert, resolved workflow issues, and drove operational efficiency across high-volume projects.",
+    "Developed and advised on content strategy, including Alexa prompts, website copy, blogs, and SEO-friendly articles on WordPress."
+  ],
+  "achievements": [
+    "Certified in Salesforce Marketing Cloud Email Specialist",
+    "Received Employee of the Quarter Award for outstanding performance",
+    "Published 5+ technical articles on digital marketing strategies"
   ]
 }
 
 ⚠️ REMEMBER: 
 1. The candidate's NAME is at the TOP of every resume - ALWAYS extract it!
 2. Extract ALL responsibilities for each role - do NOT limit the number of points!
+3. Extract projects and achievements if present in the resume
 """
 
 
@@ -151,6 +170,8 @@ Format JSON into a clean, professional resume in markdown format.
 
 ✅ CRITICAL: ALL sections MUST use bullet points (•) for consistency.
 ✅ CRITICAL: Include ALL responsibilities from the JSON - do NOT skip any points.
+✅ CRITICAL: PROJECTS and ACHIEVEMENTS sections go at the END, after EXPERIENCE.
+✅ CRITICAL: Name, Experience, and Education lines should be formatted for BOLD BLACK display.
 
 EXACT FORMAT TO FOLLOW:
 
@@ -184,6 +205,8 @@ RESPONSIBILITIES:
 • [Responsibility 5]
 • [... ALL responsibilities from JSON ...]
 
+[ADD BLANK LINE FOR SPACING]
+
 **Company: [Company Name 2]**
 **Designation: [Job Title 2]**
 **Duration: [Start Date – End Date]**
@@ -194,30 +217,55 @@ RESPONSIBILITIES:
 • [Responsibility 2]
 • [... ALL responsibilities from JSON ...]
 
+[ADD BLANK LINE FOR SPACING]
+
 PROJECTS:
 • [Project 1]
 • [Project 2]
 • [Project 3]
 
+ACHIEVEMENTS:
+• [Achievement 1]
+• [Achievement 2]
+• [Achievement 3]
+
 CRITICAL FORMATTING RULES:
-1. ✅ Use bullet points (•) for ALL lists in ALL sections
-2. ✅ Include EVERY responsibility from the JSON - do NOT skip or summarize
-3. Use **bold** for section headers (SUMMARY:, TECHNICAL SKILLS:, EXPERIENCE:, PROJECTS:, RESPONSIBILITIES:)
-4. Use **bold** for Company, Designation, Duration, Technologies Used labels
-5. Keep all formatting clean and consistent
-6. NO tables, NO extra sections
-7. If projects array is empty, skip the PROJECTS section entirely
-8. Preserve all numbers, percentages, and metrics from the JSON
-9. Each responsibility should be a complete sentence
-10. Keep the exact structure shown above
-11. ✅ EVERY list item MUST start with • (bullet point)
-12. ⚠️ DO NOT LIMIT responsibilities - if JSON has 15 points, include all 15 points
+1. ✅ Name should be on the FIRST line (no formatting marks needed - will be bold black in PDF)
+2. ✅ Experience line format: "Experience: X years Y months" (will be bold black in PDF)
+3. ✅ Education line format: "Education: Degree" (will be bold black in PDF)
+4. ✅ Use bullet points (•) for ALL lists in ALL sections
+5. ✅ Include EVERY responsibility from the JSON - do NOT skip or summarize
+6. Use **bold** for section headers (SUMMARY:, TECHNICAL SKILLS:, EXPERIENCE:, PROJECTS:, ACHIEVEMENTS:, RESPONSIBILITIES:)
+7. Use **bold** for Company, Designation, Duration, Technologies Used labels
+8. ✅ Add a BLANK LINE between different company entries in EXPERIENCE section
+9. Keep all formatting clean and consistent
+10. NO tables, NO extra sections
+11. If projects array is empty, skip the PROJECTS section entirely
+12. If achievements array is empty, skip the ACHIEVEMENTS section entirely
+13. Preserve all numbers, percentages, and metrics from the JSON
+14. Each responsibility should be a complete sentence
+15. Keep the exact structure shown above
+16. ✅ EVERY list item MUST start with • (bullet point)
+17. ⚠️ DO NOT LIMIT responsibilities - if JSON has 15 points, include all 15 points
+18. ✅ PROJECTS section comes AFTER all EXPERIENCE entries
+19. ✅ ACHIEVEMENTS section comes AFTER PROJECTS section (or after EXPERIENCE if no projects)
 
 BULLET POINT RULE:
 - SUMMARY section: • for each point
 - TECHNICAL SKILLS section: • for each category
 - RESPONSIBILITIES section: • for EVERY responsibility (all of them, no limits)
 - PROJECTS section: • for each project
+- ACHIEVEMENTS section: • for each achievement
+
+SECTION ORDER (MANDATORY):
+1. Name (bold black in PDF)
+2. Experience: X years Y months (bold black in PDF)
+3. Education: Degree (bold black in PDF)
+4. SUMMARY
+5. TECHNICAL SKILLS
+6. EXPERIENCE (with blank lines between companies)
+7. PROJECTS (if present)
+8. ACHIEVEMENTS (if present)
 
 DO NOT ADD:
 - Gaps section
@@ -226,11 +274,14 @@ DO NOT ADD:
 - Reporting structure
 - Career progression
 - Any tables
+- Any additional formatting to Name, Experience, Education lines (handled by PDF generator)
 
 DO NOT SKIP:
 - Any responsibilities from the JSON
 - Any points or details
 - Nothing should be summarized or omitted
+- Projects section (if present in JSON)
+- Achievements section (if present in JSON)
 
 Return ONLY the formatted markdown resume, no explanation or preamble.
 """
