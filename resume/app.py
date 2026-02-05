@@ -49,7 +49,7 @@ st.markdown("""
     .brand-tagline {
         font-size: 3.5rem;
         font-weight: 900;
-        color: #E1A240;
+        color: #111;
         letter-spacing: 2px;
         margin-bottom: 1.5rem;
         text-transform: uppercase;
