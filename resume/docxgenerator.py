@@ -10,15 +10,20 @@ from docx.shared import Pt, RGBColor, Inches
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
+from docx.section import Section
 from config import OUTPUT_DIR
 
-# Jio Branding Colors
+# Branding Colors
 JIO_ORANGE_RGB = (225, 162, 64)
 DARK_GRAY_RGB = (44, 44, 44)
+BLACK_RGB = (0, 0, 0)
 MID_GRAY_RGB = (107, 114, 128)
 
-# Logo path
-LOGO_PATH = Path(__file__).parent / "jio_logo.png"
+# =========================
+# Header Logos
+# =========================
+LEFT_LOGO = Path(__file__).parent / "TH_LOGO.png"      # Get Ahead Stay Ahead
+RIGHT_LOGO = Path(__file__).parent / "TH_Great.png"    # Great Place To Work
 
 
 class DOCXGenerator:
@@ -27,53 +32,22 @@ class DOCXGenerator:
         self.output_dir = OUTPUT_DIR
         self.output_dir.mkdir(exist_ok=True)
     
-    def set_cell_border(self, cell, **kwargs):
-        """
-        Set cell borders
-        """
-        tc = cell._element
-        tcPr = tc.get_or_add_tcPr()
-        
-        # Create border elements
-        tcBorders = OxmlElement('w:tcBorders')
-        for edge in ('top', 'left', 'bottom', 'right'):
-            edge_element = OxmlElement(f'w:{edge}')
-            edge_element.set(qn('w:val'), 'single')
-            edge_element.set(qn('w:sz'), '4')
-            edge_element.set(qn('w:space'), '0')
-            edge_element.set(qn('w:color'), 'E1E4E8')
-            tcBorders.append(edge_element)
-        
-        tcPr.append(tcBorders)
-    
-    def parse_markdown_table(self, table_text):
-        """Parse markdown table into rows"""
-        lines = table_text.strip().split('\n')
-        rows = []
-        for line in lines:
-            if '---' in line:
-                continue
-            cells = [cell.strip() for cell in line.split('|')]
-            cells = [c for c in cells if c]
-            if cells:
-                rows.append(cells)
-        return rows
-    
     def clean_text(self, text):
         """Clean text for DOCX"""
         if not isinstance(text, str):
             return str(text)
         
-        # Remove markdown bold
-        text = re.sub(r'\*\*(.*?)\*\*', r'\1', text)
+        # Keep markdown bold for conversion
+        text = re.sub(r'\*\*(.*?)\*\*', r'<BOLD>\1</BOLD>', text)
         
-        # Remove special characters
-        text = text.replace('■', '')
-        text = text.replace('●', '')
-        text = text.replace('•', '')
-        text = text.replace('◆', '')
-        text = text.replace('▪', '')
-        text = text.replace('▸', '')
+        # Remove HTML breaks
+        for br in ['<br/>', '<br>', '<br />', '<BR/>', '<BR>', '<BR />']:
+            text = text.replace(br, ' ')
+        
+        # Keep bullet points (•) - don't remove them
+        # Remove other special characters
+        for ch in ['■', '◆', '▪', '▸', '→', '➔']:
+            text = text.replace(ch, '')
         
         # Clean up spaces
         while '  ' in text:
@@ -81,79 +55,94 @@ class DOCXGenerator:
         
         return text.strip()
     
-    def add_logo(self, doc):
-        """Add Jio logo to document"""
-        if LOGO_PATH.exists():
-            paragraph = doc.add_paragraph()
-            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            run = paragraph.add_run()
-            run.add_picture(str(LOGO_PATH), width=Inches(6))
-            doc.add_paragraph()  # Spacing
+    def add_header_logos(self, doc):
+        """Add header logos to every page (in header section)"""
+        section = doc.sections[0]
+        header = section.header
+        
+        # Create a table for logo layout
+        header_table = header.add_table(rows=1, cols=2, width=Inches(7.5))
+        
+        # Remove borders
+        header_table.style = 'Table Grid'
+        for row in header_table.rows:
+            for cell in row.cells:
+                tc = cell._element
+                tcPr = tc.get_or_add_tcPr()
+                tcBorders = OxmlElement('w:tcBorders')
+                for edge in ('top', 'left', 'bottom', 'right'):
+                    edge_element = OxmlElement(f'w:{edge}')
+                    edge_element.set(qn('w:val'), 'none')
+                    tcBorders.append(edge_element)
+                tcPr.append(tcBorders)
+        
+        # Left logo
+        left_cell = header_table.rows[0].cells[0]
+        left_para = left_cell.paragraphs[0]
+        left_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        if LEFT_LOGO.exists():
+            run = left_para.add_run()
+            run.add_picture(str(LEFT_LOGO), height=Inches(0.95))  # 24mm ≈ 0.95 inches
+        
+        # Right logo
+        right_cell = header_table.rows[0].cells[1]
+        right_para = right_cell.paragraphs[0]
+        right_para.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        if RIGHT_LOGO.exists():
+            run = right_para.add_run()
+            run.add_picture(str(RIGHT_LOGO), height=Inches(0.95))  # 24mm ≈ 0.95 inches
+        
+        # Add spacing after header
+        header.add_paragraph()
     
-    def add_title(self, doc, title_text):
-        """Add main title"""
-        title = doc.add_heading(title_text, level=0)
-        title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        title_run = title.runs[0]
-        title_run.font.color.rgb = RGBColor(*JIO_ORANGE_RGB)
-        title_run.font.size = Pt(18)
-        title_run.font.bold = True
-        doc.add_paragraph()  # Spacing
-    
-    def add_section_header(self, doc, header_text):
-        """Add section header"""
-        header = doc.add_heading(header_text, level=1)
-        header_run = header.runs[0]
-        header_run.font.color.rgb = RGBColor(*JIO_ORANGE_RGB)
-        header_run.font.size = Pt(14)
-        header_run.font.bold = True
-    
-    def add_table(self, doc, table_data):
-        """Add formatted table to document"""
-        if not table_data:
-            return
+    def add_formatted_text(self, doc, text, font_size=9, bold=False, color=DARK_GRAY_RGB, space_after=4):
+        """Add formatted paragraph with support for inline bold"""
+        p = doc.add_paragraph()
         
-        num_rows = len(table_data)
-        num_cols = len(table_data[0])
+        # Parse text for <BOLD> tags
+        parts = re.split(r'(<BOLD>.*?</BOLD>)', text)
         
-        table = doc.add_table(rows=num_rows, cols=num_cols)
-        table.style = 'Light Grid Accent 1'
+        for part in parts:
+            if part.startswith('<BOLD>') and part.endswith('</BOLD>'):
+                # Bold text
+                content = part.replace('<BOLD>', '').replace('</BOLD>', '')
+                run = p.add_run(content)
+                run.font.bold = True
+                run.font.size = Pt(font_size)
+                run.font.color.rgb = RGBColor(*color)
+            elif part:
+                # Regular text
+                run = p.add_run(part)
+                run.font.bold = bold
+                run.font.size = Pt(font_size)
+                run.font.color.rgb = RGBColor(*color)
         
-        # Format cells
-        for i, row in enumerate(table_data):
-            for j, cell_text in enumerate(row):
-                cell = table.rows[i].cells[j]
-                cell.text = self.clean_text(cell_text)
-                
-                # Header row formatting
-                if i == 0:
-                    cell.paragraphs[0].runs[0].font.bold = True
-                    cell.paragraphs[0].runs[0].font.color.rgb = RGBColor(255, 255, 255)
-                    cell.paragraphs[0].runs[0].font.size = Pt(10)
-                    
-                    # Orange background for header
-                    shading_elm = OxmlElement('w:shd')
-                    shading_elm.set(qn('w:fill'), 'E1A240')
-                    cell._element.get_or_add_tcPr().append(shading_elm)
-                else:
-                    # Body rows
-                    cell.paragraphs[0].runs[0].font.size = Pt(9)
-                    cell.paragraphs[0].runs[0].font.color.rgb = RGBColor(*DARK_GRAY_RGB)
-                
-                # Set borders
-                self.set_cell_border(cell)
+        # Set paragraph spacing
+        p_format = p.paragraph_format
+        p_format.space_after = Pt(space_after)
         
-        doc.add_paragraph()  # Spacing after table
+        return p
     
     def markdown_to_docx(self, markdown_text):
-        """Convert markdown to DOCX"""
+        """Convert markdown to DOCX matching PDF format"""
         doc = Document()
         
-        # Add logo
-        self.add_logo(doc)
+        # Add header logos to every page
+        self.add_header_logos(doc)
+        
+        # Adjust top margin to accommodate header
+        section = doc.sections[0]
+        section.top_margin = Inches(1.6)  # 40mm ≈ 1.6 inches
+        section.left_margin = Inches(0.47)  # 12mm ≈ 0.47 inches
+        section.right_margin = Inches(0.47)
+        section.bottom_margin = Inches(0.47)
         
         lines = markdown_text.split('\n')
         i = 0
+        
+        just_finished_company = False
+        in_experience_section = False
+        is_first_line = True
         
         while i < len(lines):
             line = lines[i].strip()
@@ -162,41 +151,124 @@ class DOCXGenerator:
                 i += 1
                 continue
             
-            # Title
-            if line.startswith('📄') or (line.startswith('#') and '📄' in line):
-                title = line.replace('📄', '').replace('#', '').strip()
-                title = self.clean_text(title)
-                self.add_title(doc, title)
+            # ✅ First line is the NAME - BOLD BLACK (14pt)
+            if is_first_line and not line.startswith('Experience:') and not line.startswith('Education:'):
+                name = self.clean_text(line.replace('📄', '').replace('#', ''))
+                p = doc.add_paragraph()
+                run = p.add_run(name)
+                run.font.bold = True
+                run.font.size = Pt(14)
+                run.font.color.rgb = RGBColor(*BLACK_RGB)
+                p.paragraph_format.space_after = Pt(2)
+                p.paragraph_format.space_before = Pt(8)
+                is_first_line = False
                 i += 1
                 continue
             
-            # Section Headers
+            # ✅ Experience line - BOLD BLACK (11pt)
+            if line.startswith('Experience:'):
+                exp_text = self.clean_text(line)
+                p = doc.add_paragraph()
+                run = p.add_run(exp_text)
+                run.font.bold = True
+                run.font.size = Pt(11)
+                run.font.color.rgb = RGBColor(*BLACK_RGB)
+                p.paragraph_format.space_after = Pt(2)
+                i += 1
+                continue
+            
+            # ✅ Education line - BOLD BLACK (11pt)
+            if line.startswith('Education:'):
+                edu_text = self.clean_text(line)
+                p = doc.add_paragraph()
+                run = p.add_run(edu_text)
+                run.font.bold = True
+                run.font.size = Pt(11)
+                run.font.color.rgb = RGBColor(*BLACK_RGB)
+                p.paragraph_format.space_after = Pt(10)  # Extra space before SUMMARY
+                i += 1
+                continue
+            
+            # ✅ Section headers (SUMMARY, TECHNICAL SKILLS, EXPERIENCE, PROJECTS, ACHIEVEMENTS) - BOLD BLACK (12pt)
+            if line.isupper() and line.endswith(':'):
+                header_text = self.clean_text(line.replace(':', ''))
+                p = doc.add_paragraph()
+                run = p.add_run(f"{header_text.upper()}:")
+                run.font.bold = True
+                run.font.size = Pt(12)
+                run.font.color.rgb = RGBColor(*BLACK_RGB)
+                p.paragraph_format.space_after = Pt(6)
+                p.paragraph_format.space_before = Pt(12)
+                
+                # Track sections
+                if 'EXPERIENCE' in line.upper():
+                    in_experience_section = True
+                    just_finished_company = False
+                elif any(section in line.upper() for section in ['PROJECTS', 'ACHIEVEMENTS', 'CERTIFICATIONS']):
+                    in_experience_section = False
+                    just_finished_company = False
+                
+                i += 1
+                continue
+            
+            # Detect section headers with emojis or ##
             if any(e in line for e in ['💼', '📅', '🎓']) or line.startswith('##'):
                 header = line
                 for e in ['💼', '📅', '🎓', '#']:
                     header = header.replace(e, '')
-                header = self.clean_text(header)
-                self.add_section_header(doc, header.strip())
+                header_text = self.clean_text(header)
+                p = doc.add_paragraph()
+                run = p.add_run(header_text)
+                run.font.bold = True
+                run.font.size = Pt(12)
+                run.font.color.rgb = RGBColor(*BLACK_RGB)
+                p.paragraph_format.space_after = Pt(6)
+                p.paragraph_format.space_before = Pt(12)
                 i += 1
                 continue
             
-            # Tables
-            if line.startswith('|'):
-                table_lines = []
-                while i < len(lines) and (lines[i].strip().startswith('|') or '---' in lines[i]):
-                    table_lines.append(lines[i])
-                    i += 1
+            # ✅ Company entries in EXPERIENCE section
+            if in_experience_section and line.startswith('**Company:'):
+                if just_finished_company:
+                    # Extra space between companies
+                    doc.add_paragraph().paragraph_format.space_after = Pt(10)
                 
-                table_data = self.parse_markdown_table('\n'.join(table_lines))
-                if table_data:
-                    self.add_table(doc, table_data)
+                cleaned_line = self.clean_text(line)
+                self.add_formatted_text(doc, cleaned_line, font_size=9, color=DARK_GRAY_RGB, space_after=4)
+                just_finished_company = False
+                i += 1
                 continue
             
-            # Regular paragraph
-            line = self.clean_text(line)
-            p = doc.add_paragraph(line)
-            p.runs[0].font.size = Pt(10)
-            p.runs[0].font.color.rgb = RGBColor(*DARK_GRAY_RGB)
+            if in_experience_section and line.startswith('**Designation:'):
+                cleaned_line = self.clean_text(line)
+                self.add_formatted_text(doc, cleaned_line, font_size=9, color=DARK_GRAY_RGB, space_after=4)
+                i += 1
+                continue
+            
+            if in_experience_section and (line.startswith('**Duration:') or line.startswith('**Technologies Used:')):
+                cleaned_line = self.clean_text(line)
+                self.add_formatted_text(doc, cleaned_line, font_size=9, color=DARK_GRAY_RGB, space_after=4)
+                i += 1
+                continue
+            
+            # After RESPONSIBILITIES, mark company as finished
+            if in_experience_section and line.startswith('•'):
+                cleaned_line = self.clean_text(line)
+                self.add_formatted_text(doc, cleaned_line, font_size=9, color=DARK_GRAY_RGB, space_after=4)
+                
+                # Check if next non-empty line is a new company
+                j = i + 1
+                while j < len(lines) and not lines[j].strip():
+                    j += 1
+                if j < len(lines) and lines[j].strip().startswith('**Company:'):
+                    just_finished_company = True
+                
+                i += 1
+                continue
+            
+            # Body text - Dark Gray (9pt)
+            cleaned_line = self.clean_text(line)
+            self.add_formatted_text(doc, cleaned_line, font_size=9, color=DARK_GRAY_RGB, space_after=4)
             i += 1
         
         return doc
@@ -217,6 +289,4 @@ class DOCXGenerator:
 def create_docx(markdown_text, output_filename=None, candidate_name=None):
     """Convenience function to create DOCX"""
     generator = DOCXGenerator()
-    return generator.generate_docx(markdown_text, output_filename, candidate_name)  
-
- 
+    return generator.generate_docx(markdown_text, output_filename, candidate_name)

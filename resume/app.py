@@ -25,12 +25,12 @@ st.markdown("""
     
     /* Main Container */
     .main-container {
-        background: white;
+        background: #cee2ed;
         border-radius: 20px;
         padding: 2.5rem;
         margin: 2rem auto;
         max-width: 1000px;
-        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.08);
+        box-shadow: 0 10px 40px #cee2ed;
         animation: fadeIn 1s ease-out;
     }
     
@@ -42,7 +42,8 @@ st.markdown("""
     /* Header */
     .header-container {
         text-align: center;
-        margin-bottom: 2rem;
+        margin-bottom: 1rem;
+    
     }
     
     /* ✅ GET AHEAD STAY AHEAD Styling */
@@ -64,10 +65,11 @@ st.markdown("""
     }
     
     .sub-header {
-        font-size: 1.2rem;
-        color: #6b7280;
-        font-weight: 400;
-        line-height: 1.6;
+        font-size: 2.5 rem;
+        color: Black;
+        font-weight: 600;
+        line-height: 2;
+        letter-spacing: 2px;
     }
     
     /* Get Started Section */
@@ -86,12 +88,12 @@ st.markdown("""
         border-radius: 15px;
         padding: 0;
         margin: 2rem 0;
-        border: 2px solid orange;
+        border: 2px solid blue;
         overflow: hidden;
     }
     
     .upload-header {
-        background: linear-gradient(90deg, rgb(225 162 64), rgb(225 162 64));
+        background: linear-gradient(90deg,  rgb(36, 42, 216) ,rgb(36, 42, 216));
         padding: 1.5rem;
        
         text-align: center;
@@ -117,7 +119,7 @@ st.markdown("""
     
     /* Buttons */
     .stButton>button {
-        background: linear-gradient(45deg, rgb(225 162 64) ,rgb(225 162 64));
+        background: linear-gradient(45deg, rgb(36, 42, 216) ,rgb(36, 42, 216));
         color: white;
         font-weight: 600;
         padding: 0.75rem 2rem;
@@ -128,7 +130,7 @@ st.markdown("""
     
     .stButton>button:hover {
         transform: translateY(-2px);
-        box-shadow: 0 8px 20px rgba(124, 58, 237, 0.3);
+        box-shadow: 0 8px 20px #cee2ed;
     }
     
     /* Custom Info Boxes */
@@ -285,14 +287,24 @@ def process_resume(uploaded_file):
 
 def main():
     """Main application function"""
-    
-    # ✅ Header with "GET AHEAD. STAY AHEAD" instead of logo
+
+    # ✅ Add logos in header (left and right corners)
+    col1, col2, col3 = st.columns([1, 3, 1])
+
+    with col1:
+        if Path("TH_LOGO.png").exists():
+            st.image("TH_LOGO.png", width=150)
+
+    with col3:
+        if Path("TH_Great.png").exists():
+            st.image("TH_Great.png", width=100)
+
+    # ✅ Header with "GET AHEAD. STAY AHEAD"
     st.markdown("""
     <div class="header-container">
-        <div class="brand-tagline">GET AHEAD. STAY AHEAD.</div>
-        <div class="main-header">Resume to Dossier Converter</div>
+        <div class="main-header">GET AHEAD STAY AHEAD</div>
         <div class="sub-header">
-            Transform any resume into a professional candidate dossier with AI-powered extraction.
+            RESUME TO DOSSIER CONVERTER.
         </div>
     </div>
 """, unsafe_allow_html=True)
@@ -439,8 +451,8 @@ def main():
                 <div style="background: white; padding: 1.5rem; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
                     <h4> Supported Formats</h4>
                     <div style="display: flex; gap: 10px; margin-top: 1rem;">
-                        <span style="padding: 0.5rem 1rem;  background: linear-gradient(45deg, rgb(225 162 64) ,rgb(225 162 64));color: white; border-radius: 10px; font-weight: 600;">PDF</span>
-                        <span style="padding: 0.5rem 1rem;  background: linear-gradient(45deg, rgb(225 162 64) ,rgb(225 162 64)); color: white; border-radius: 10px; font-weight: 600;">DOCX</span>
+                        <span style="padding: 0.5rem 1rem;  background: linear-gradient(45deg, rgb(36, 42, 216) ,rgb(36, 42, 216));color: white; border-radius: 10px; font-weight: 600;">PDF</span>
+                        <span style="padding: 0.5rem 1rem;  background: linear-gradient(45deg, rgb(36, 42, 216) ,rgb(36, 42, 216)); color: white; border-radius: 10px; font-weight: 600;">DOCX</span>
                                          </div>
                 </div>
             """, unsafe_allow_html=True)
