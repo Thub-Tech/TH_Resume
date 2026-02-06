@@ -13,7 +13,7 @@ from config import OUTPUT_DIR
 # =========================
 # Branding & Colors
 # =========================
-JIO_ORANGE = colors.HexColor("#E1A240")
+JIO_ORANGE = colors.HexColor("#242AD8")
 DARK_GRAY = colors.HexColor("#2C2C2C")
 BLACK = colors.black  # ✅ BLACK for headers and info
 LIGHT_GRAY = colors.HexColor("#F4F6F8")
