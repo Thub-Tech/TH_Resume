@@ -18,34 +18,31 @@ OPENAI_MODEL = "gpt-4o"  # or "gpt-4", "gpt-4-turbo", "gpt-3.5-turbo"
 MAX_TOKENS = 8192  
 EXTRACTION_MAX_TOKENS = 8192  # For resume extraction (large JSON output)
 FORMATTING_MAX_TOKENS = 8192  # For dossier formatting (large markdown output)
-QUESTIONS_MAX_TOKENS = 2000  # For interview questions generation (smaller output)
 
 # Temperature Settings for Different Operations
 TEMPERATURE = 0.1  # Default temperature (conservative)
 EXTRACTION_TEMPERATURE = 0.1  # For resume extraction 
 FORMATTING_TEMPERATURE = 0.1  # For dossier formatting 
-QUESTIONS_TEMPERATURE = 0.7  # For question generation 
 
 # ============================================
-# INTERVIEW QUESTIONS CONFIGURATION
+# JD ENHANCEMENT CONFIGURATION
 # ============================================
 
-# Enable/disable interview questions feature
-QUESTIONS_ENABLED = True  # Set to False to disable question generation
+# Enable/disable JD enhancement feature
+JD_ENHANCEMENT_ENABLED = True
 
-# Number of interview questions to generate
-NUM_INTERVIEW_QUESTIONS = 5
+# JD Enhancement settings
+JD_MAX_LENGTH = 10000  # Maximum characters for JD input
+JD_MODEL = "gpt-4o"  # Model for JD enhancement
+JD_TEMPERATURE = 0.3  # Lower = more conservative additions
+JD_MAX_TOKENS = 8192
 
-# Question distribution (must sum to NUM_INTERVIEW_QUESTIONS)
-QUESTIONS_GENERAL = 2  # General career/education questions
-QUESTIONS_PAST_ROLES = 1  # Questions about past organizations
-QUESTIONS_CURRENT_ROLE = 2  # Questions about current role
-
-# Fallback behavior
-QUESTIONS_USE_FALLBACK = True  # Use fallback questions if API fails
-
-# Question generation response format
-QUESTIONS_RESPONSE_FORMAT = "json_object"  # OpenAI format
+# Default sections that can be enhanced
+JD_AVAILABLE_SECTIONS = [
+    "summary",
+    "technical_skills", 
+    "current_role_responsibilities"
+]
 
 # ============================================
 # FILE PATHS AND DIRECTORIES
@@ -111,9 +108,6 @@ TEMPLATE_FILE_PATH = TEMPLATE_DIR / TEMPLATE_FILE_NAME
 # PDF GENERATION SETTINGS
 # ============================================
 
-# Note: PDF settings (page size, margins, fonts, colors) are configured 
-# directly in pdfgenerator.py for precise control over the layout
-
 # PDF Color Theme (Jio Orange)
 PDF_PRIMARY_COLOR = "#FF6600"  # Jio Orange for headers
 PDF_TEXT_COLOR = "#333333"  # Dark gray for body text
@@ -140,17 +134,12 @@ PDF_TABLE_BODY_FONT = "Times-Roman"  # Table body font
 
 # Tier 1 Institutions (Premium/Top-tier)
 TIER_1_INSTITUTIONS = [
-    # IITs
     "IIT", "Indian Institute of Technology",
-    # IIMs
     "IIM", "Indian Institute of Management",
-    # Other premier institutions
     "ISB", "Indian School of Business",
     "XLRI", "Xavier Labour Relations Institute",
-    # International top universities
     "Harvard", "Stanford", "MIT", "Oxford", "Cambridge",
     "Yale", "Princeton", "Columbia", "UCL", "Imperial",
-    # Professional qualifications
     "CFA Institute", "Chartered Financial Analyst",
     "ICAI", "Institute of Chartered Accountants",
 ]
@@ -164,8 +153,6 @@ TIER_2_INSTITUTIONS = [
     "Anna University",
     "VIT", "Vellore Institute of Technology",
 ]
-
-# Tier 3 / Other - All remaining institutions
 
 # ============================================
 # INDUSTRY CLASSIFICATIONS
@@ -215,26 +202,17 @@ DEFAULT_REGULATORY_ISSUES = "No readily available public information suggests ma
 # LOGGING CONFIGURATION
 # ============================================
 
-# Enable/disable logging
 ENABLE_LOGGING = True
-
-# Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
 LOG_LEVEL = "INFO"
-
-# Log file path
 LOG_FILE = BASE_DIR / "app.log"
 
 # ============================================
 # STREAMLIT UI CONFIGURATION
 # ============================================
 
-# App title
 APP_TITLE = "Resume to Dossier Converter"
-
-# App description
 APP_DESCRIPTION = "Transform any resume format into a professional candidate dossier"
 
-# Theme colors
 PRIMARY_COLOR = "#FF6600"  # Jio Orange
 SECONDARY_COLOR = "#ff7f0e"
 SUCCESS_COLOR = "#28a745"
@@ -294,7 +272,7 @@ def get_api_config(operation="extraction"):
     Get API configuration for specific operation
     
     Args:
-        operation: Type of operation - 'extraction', 'formatting', or 'questions'
+        operation: Type of operation - 'extraction', 'formatting', 'jd_enhancement'
         
     Returns:
         dict: Configuration with model, temperature, and max_tokens
@@ -310,34 +288,30 @@ def get_api_config(operation="extraction"):
             "temperature": FORMATTING_TEMPERATURE,
             "max_tokens": FORMATTING_MAX_TOKENS
         },
-        "questions": {
-            "model": OPENAI_MODEL,
-            "temperature": QUESTIONS_TEMPERATURE,
-            "max_tokens": QUESTIONS_MAX_TOKENS
+        "jd_enhancement": {
+            "model": JD_MODEL,
+            "temperature": JD_TEMPERATURE,
+            "max_tokens": JD_MAX_TOKENS
         }
     }
     
     return configs.get(operation, configs["extraction"])
 
 
-def get_question_config():
+def get_jd_enhancement_config():
     """
-    Get interview questions configuration
+    Get JD enhancement configuration
     
     Returns:
-        dict: Questions configuration
+        dict: JD enhancement configuration
     """
     return {
-        "enabled": QUESTIONS_ENABLED,
-        "total": NUM_INTERVIEW_QUESTIONS,
-        "distribution": {
-            "general": QUESTIONS_GENERAL,
-            "past_roles": QUESTIONS_PAST_ROLES,
-            "current_role": QUESTIONS_CURRENT_ROLE
-        },
-        "use_fallback": QUESTIONS_USE_FALLBACK,
-        "temperature": QUESTIONS_TEMPERATURE,
-        "max_tokens": QUESTIONS_MAX_TOKENS
+        "enabled": JD_ENHANCEMENT_ENABLED,
+        "max_length": JD_MAX_LENGTH,
+        "model": JD_MODEL,
+        "temperature": JD_TEMPERATURE,
+        "max_tokens": JD_MAX_TOKENS,
+        "available_sections": JD_AVAILABLE_SECTIONS
     }
 
 
@@ -347,28 +321,23 @@ def get_question_config():
 
 def initialize():
     """Initialize configuration on import"""
-    # Create necessary directories
     TEMPLATE_DIR.mkdir(exist_ok=True)
     TEMP_DIR.mkdir(exist_ok=True)
     OUTPUT_DIR.mkdir(exist_ok=True)
     
-    # Validate API key
     try:
         validate_api_key()
         print("✅ OpenAI API key validated")
     except ValueError as e:
         print(f"⚠️  Warning: {e}")
     
-    # Print configuration summary
     print("\n" + "="*60)
     print("CONFIGURATION SUMMARY")
     print("="*60)
     print(f"OpenAI Model: {OPENAI_MODEL}")
     print(f"Extraction Temperature: {EXTRACTION_TEMPERATURE}")
     print(f"Formatting Temperature: {FORMATTING_TEMPERATURE}")
-    print(f"Questions Temperature: {QUESTIONS_TEMPERATURE}")
-    print(f"Interview Questions: {'Enabled' if QUESTIONS_ENABLED else 'Disabled'}")
-    print(f"Question Count: {NUM_INTERVIEW_QUESTIONS} ({QUESTIONS_GENERAL} general + {QUESTIONS_PAST_ROLES} past + {QUESTIONS_CURRENT_ROLE} current)")
+    print(f"JD Enhancement: {'Enabled' if JD_ENHANCEMENT_ENABLED else 'Disabled'}")
     print(f"Gap Detection: {MIN_GAP_MONTHS}+ months")
     print(f"PDF Theme: Jio Orange ({PDF_PRIMARY_COLOR})")
     print("="*60 + "\n")

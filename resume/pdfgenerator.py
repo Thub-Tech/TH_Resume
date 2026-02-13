@@ -78,7 +78,7 @@ class PDFGenerator:
         self.styles.add(ParagraphStyle(
             name='CustomBody',
             parent=self.styles['Normal'],
-            fontSize=9,
+            fontSize=11,
             leading=12,
             textColor=DARK_GRAY
         ))

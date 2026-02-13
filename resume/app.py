@@ -7,6 +7,7 @@ from extractor import extract_from_uploaded_file
 from templatefiller import fill_dossier_template
 from pdfgenerator import create_pdf
 from docxgenerator import create_docx  
+from jd_enhancer import enhance_resume_with_jd
 from config import TEMP_DIR, OUTPUT_DIR
 
 st.set_page_config(
@@ -207,6 +208,9 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
+# ============================================
+# SESSION STATE INITIALIZATION
+# ============================================
 if 'uploaded_file' not in st.session_state:
     st.session_state.uploaded_file = None
 if 'extracted_data' not in st.session_state:
@@ -224,6 +228,12 @@ if 'candidate_name' not in st.session_state:
 if 'processing_steps' not in st.session_state:
     st.session_state.processing_steps = [1, 0, 0]
 
+# NEW: JD Enhancement State
+if 'jd_and_instructions' not in st.session_state:
+    st.session_state.jd_and_instructions = ""
+if 'jd_enhancement_applied' not in st.session_state:
+    st.session_state.jd_enhancement_applied = False
+
 
 def reset_state():
     """Reset all session state variables"""
@@ -235,52 +245,67 @@ def reset_state():
     st.session_state.pdf_generated = False
     st.session_state.candidate_name = None
     st.session_state.processing_steps = [1, 0, 0]
+    # NEW: Reset JD state
+    st.session_state.jd_and_instructions = ""
+    st.session_state.jd_enhancement_applied = False
 
 
 def process_resume(uploaded_file):
     """Process the uploaded resume through the complete pipeline"""
     try:
         st.session_state.processing_steps = [1, 0, 0]
-        st.info("Step 1/4: Extracting data from resume...")
+        st.info("🔄 Step 1/4: Extracting data from resume...")
         extracted_data = extract_from_uploaded_file(uploaded_file, TEMP_DIR)
         
         st.session_state.extracted_data = extracted_data
         st.session_state.candidate_name = extracted_data.get('name', 'Unknown')
         st.session_state.processing_steps = [1, 1, 0, 0]
-        st.success("Data extracted successfully!")
+        st.success("✅ Data extracted successfully!")
         
-        st.info("Step 2/4: Formatting into dossier template...")
-        formatted_dossier = fill_dossier_template(extracted_data)
+        # ✨✨✨ NEW: JD ENHANCEMENT STEP ✨✨✨
+        if st.session_state.jd_enhancement_applied and st.session_state.jd_and_instructions:
+            st.info("✨ Step 1.5/4: Enhancing resume with Job Description...")
+            try:
+                enhanced_data = enhance_resume_with_jd(
+                    extracted_data,
+                    st.session_state.jd_and_instructions
+                )
+                st.session_state.extracted_data = enhanced_data
+                st.success("✅ Resume enhanced with JD-based improvements!")
+            except Exception as e:
+                st.warning(f"⚠️ JD enhancement failed: {str(e)}. Continuing with original data.")
+        # ✨✨✨ END OF JD ENHANCEMENT ✨✨✨
+        
+        st.info("🔄 Step 2/4: Formatting into dossier template...")
+        formatted_dossier = fill_dossier_template(st.session_state.extracted_data)
         st.session_state.formatted_dossier = formatted_dossier
         st.session_state.processing_steps = [1, 1, 1, 0]
-        st.success("Dossier formatted successfully!")
+        st.success("✅ Dossier formatted successfully!")
         
-        st.info("Step 3/4: Generating PDF...")
+        st.info("🔄 Step 3/4: Generating PDF...")
         pdf_path = create_pdf(formatted_dossier, candidate_name=st.session_state.candidate_name)
         st.session_state.pdf_path = pdf_path
-        st.success("PDF generated successfully!")
+        st.success("✅ PDF generated successfully!")
         
-        st.info("Step 4/4: Generating DOCX...")
+        st.info("🔄 Step 4/4: Generating DOCX...")
         docx_path = create_docx(formatted_dossier, candidate_name=st.session_state.candidate_name)
         st.session_state.docx_path = docx_path
         st.session_state.pdf_generated = True
-        st.success("DOCX generated successfully!")
+        st.success("✅ DOCX generated successfully!")
         
         return True, None
         
     except ValueError as ve:
-        # Validation errors 
         error_msg = str(ve)
         st.session_state.pdf_generated = False
         return False, error_msg
         
     except Exception as e:
-        # Other errors
         error_msg = str(e)
         st.session_state.pdf_generated = False
         
         if "Extraction failed" in error_msg or "API" in error_msg:
-            error_msg = " We encountered an issue processing your resume. Please ensure it's a valid resume file and try again."
+            error_msg = "⚠️ We encountered an issue processing your resume. Please ensure it's a valid resume file and try again."
         
         return False, error_msg
 
@@ -345,20 +370,76 @@ def main():
             st.info(f"**📝 File Type**\n\n{file_type}")
         
         # Clear button
-        if st.button("Clear & Upload New", key="clear_button"):
+        if st.button("🗑️ Clear & Upload New", key="clear_button"):
             reset_state()
             st.rerun()
-            
         
+        st.markdown("---")
+        
+        # ✨✨✨ NEW: JD ENHANCEMENT SECTION ✨✨✨
+        st.subheader("✨ Enhance with Job Description (Optional)")
+        
+        with st.expander("📋 Add Job Description + Instructions", expanded=False):
+            st.markdown("""
+            **How it works:**
+            1. Paste the Job Description below
+            2. Add your enhancement instructions (what to add where)
+            3. AI will intelligently generate and ADD relevant content based on the JD
+            
+            **No need to write the actual content** - just tell AI where to add points from the JD!
+            """)
+            
+            # Single text area for JD + Instructions
+            jd_and_instructions = st.text_area(
+                "Job Description + Enhancement Instructions",
+                height=300,
+                placeholder="""Paste your content here:
+
+JOB DESCRIPTION:
+[Paste the complete job description here...]
+
+INSTRUCTIONS:
+Below points to be mentioned in Summary
+
+Below points to be mentioned in Technical Skills
+
+Below points to be mentioned in Current Role responsibilities
+
+(AI will automatically generate 2-3 relevant points for each section based on the JD above)""",
+                help="Paste JD first, then add instructions. AI will read the JD and generate appropriate additions.",
+                key="jd_input"
+            )
+            
+            # Apply Enhancement Button
+            apply_disabled = len(jd_and_instructions.strip()) < 100
+            
+            if st.button("✨ Apply JD Enhancement", key="apply_jd", disabled=apply_disabled):
+                if len(jd_and_instructions.strip()) < 100:
+                    st.error("⚠️ Please provide both Job Description and Instructions (minimum 100 characters).")
+                else:
+                    st.session_state.jd_and_instructions = jd_and_instructions
+                    st.session_state.jd_enhancement_applied = True
+                    st.success("✅ JD enhancement will be applied!")
+                    st.info("👇 Now click 'Generate Professional Dossier' below to process the resume with JD enhancement!")
+            
+            # Show current enhancement status
+            if st.session_state.jd_enhancement_applied:
+                st.info(f"🎯 **Enhancement Active** - JD-based improvements will be added")
+                if st.button("❌ Remove JD Enhancement", key="remove_jd"):
+                    st.session_state.jd_and_instructions = ""
+                    st.session_state.jd_enhancement_applied = False
+                    st.success("✅ JD enhancement removed!")
+                    st.rerun()
+        
+        # ✨✨✨ END OF JD ENHANCEMENT SECTION ✨✨✨
         
         st.markdown("---")
 
         # Process Section
-        st.subheader("Process Resume")
+        st.subheader("⚙️ Process Resume")
 
-    
         process_button = st.button(
-            "**Generate Professional Dossier**",
+            "🚀 **Generate Professional Dossier**",
             key="process_button",
             disabled=st.session_state.pdf_generated,
             use_container_width=True
@@ -368,7 +449,7 @@ def main():
             with st.spinner("⏳ Processing resume... This may take a few moments."):
                 success, error_message = process_resume(uploaded_file)
                 if not success:
-                    st.error(f" Error: {error_message}")
+                    st.error(f"❌ Error: {error_message}")
         
         # Preview Section
         if st.session_state.formatted_dossier and st.session_state.pdf_generated:
@@ -380,7 +461,7 @@ def main():
                 col1, col2, col3, col4 = st.columns(4)
                 with col1:
                     name = st.session_state.extracted_data.get('name', 'N/A')
-                    st.metric("👤 Candidate", name  if len(name) > 15 else name)
+                    st.metric("👤 Candidate", name if len(name) <= 15 else name[:15] + "...")
             
             # Tabs
             tab1, tab2 = st.tabs(["📝 Formatted Dossier", "📊 Extracted Data"])
@@ -405,13 +486,13 @@ def main():
                     st.download_button(
                         label="📄 Download as PDF",
                         data=pdf_bytes,
-                        file_name=f"Candidate_Dossier_{st.session_state.candidate_name.replace(' ', '_')}.pdf",
+                        file_name=f"Resume_{st.session_state.candidate_name.replace(' ', '_')}.pdf",
                         mime="application/pdf",
                         use_container_width=True
                     )
                     
                 except Exception as e:
-                    st.error(f" Error reading PDF file: {str(e)}")
+                    st.error(f"❌ Error reading PDF file: {str(e)}")
             
             # DOCX Download Button
             with col2:
@@ -422,13 +503,13 @@ def main():
                     st.download_button(
                         label="📝 Download as DOCX",
                         data=docx_bytes,
-                        file_name=f"Candidate_Dossier_{st.session_state.candidate_name.replace(' ', '_')}.docx",
+                        file_name=f"Resume_{st.session_state.candidate_name.replace(' ', '_')}.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         use_container_width=True
                     )
                     
                 except Exception as e:
-                    st.error(f" Error reading DOCX file: {str(e)}")
+                    st.error(f"❌ Error reading DOCX file: {str(e)}")
     
     else:
         # When no file is uploaded
@@ -440,7 +521,7 @@ def main():
                     <ul>
                         <li>AI-powered data extraction</li>
                         <li>Professional formatting</li>
-                        <li>Multiple format support</li>
+                        <li>JD-based resume enhancement</li>
                         <li>PDF & DOCX generation</li>
                         <li>Smart resume validation</li>
                     </ul>
@@ -449,19 +530,20 @@ def main():
         with col2:
             st.markdown("""
                 <div style="background: white; padding: 1.5rem; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
-                    <h4> Supported Formats</h4>
+                    <h4>✅ Supported Formats</h4>
                     <div style="display: flex; gap: 10px; margin-top: 1rem;">
-                        <span style="padding: 0.5rem 1rem;  background: linear-gradient(45deg, rgb(36, 42, 216) ,rgb(36, 42, 216));color: white; border-radius: 10px; font-weight: 600;">PDF</span>
-                        <span style="padding: 0.5rem 1rem;  background: linear-gradient(45deg, rgb(36, 42, 216) ,rgb(36, 42, 216)); color: white; border-radius: 10px; font-weight: 600;">DOCX</span>
-                                         </div>
+                        <span style="padding: 0.5rem 1rem; background: linear-gradient(45deg, rgb(36, 42, 216), rgb(36, 42, 216)); color: white; border-radius: 10px; font-weight: 600;">PDF</span>
+                        <span style="padding: 0.5rem 1rem; background: linear-gradient(45deg, rgb(36, 42, 216), rgb(36, 42, 216)); color: white; border-radius: 10px; font-weight: 600;">DOCX</span>
+                    </div>
                 </div>
             """, unsafe_allow_html=True)
         
-        with st.expander(" How to Use This Tool"):
+        with st.expander("📚 How to Use This Tool"):
             st.markdown("""
-            1. Upload - Drag & drop your resume file
-            2. Process - Click "Generate Professional Dossier"
-            3. Download - Choose PDF or DOCX format
+            1. **📤 Upload** - Drag & drop your resume file
+            2. **✨ Enhance (Optional)** - Add Job Description + tell AI where to add points
+            3. **⚙️ Process** - Click "Generate Professional Dossier"
+            4. **📥 Download** - Choose PDF or DOCX format
             """)
     
     st.markdown('</div>', unsafe_allow_html=True)
